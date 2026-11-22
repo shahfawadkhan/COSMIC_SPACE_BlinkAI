@@ -108,7 +108,8 @@ def job_key(job_id: str) -> str:
 
 
 class JobManager:
-    def __init__(self, max_concurrent: int = 2):
+    def __init__(self, max_concurrent: int | None = None):
+        max_concurrent = max_concurrent or config.settings.job_workers
         self._executor = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="job")
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()

@@ -5,7 +5,9 @@ List values are comma-separated. Defaults follow docs/SPEC.md.
 """
 from __future__ import annotations
 
+import contextlib
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -114,11 +116,27 @@ class Settings:
     # SPHEREx AI chatbot service (key stays on the server; never sent to the browser)
     ai_url: str = "https://spherex-chatbot.onrender.com"
     ai_key: str = ""
+    # Small servers (MEMORY_LIMIT_MB < 1024, e.g. Render's free 512 MB): fewer parallel downloads,
+    # one heavy job at a time, a bounded image cache and a size limit per set. 0 = no limits.
+    memory_limit_mb: int = 0
+    job_workers: int = 2
+    view_cache_mb: int = 0
+    max_set_mb: int = 0
+
+    @property
+    def low_memory(self) -> bool:
+        return 0 < self.memory_limit_mb < 1024
 
     @classmethod
     def from_env(cls) -> "Settings":
         d = cls()
+        mem = max(0, _env_int("MEMORY_LIMIT_MB", 0))
+        low = 0 < mem < 1024
         return cls(
+            memory_limit_mb=mem,
+            job_workers=max(1, _env_int("JOB_WORKERS", 1 if low else d.job_workers)),
+            view_cache_mb=max(0, _env_int("VIEW_CACHE_MB", mem // 8 if low else 0)),
+            max_set_mb=max(0, _env_int("MAX_SET_MB", mem // 8 if low else 0)),
             irsa_sia_url=_env_str("IRSA_SIA_URL", d.irsa_sia_url),
             spherex_collections=_env_list("SPHEREX_COLLECTIONS", d.spherex_collections),
             simbad_tap_urls=_env_list("SIMBAD_TAP_URLS", d.simbad_tap_urls),
@@ -129,7 +147,7 @@ class Settings:
             redis_url=os.environ.get("REDIS_URL", d.redis_url).strip(),
             cache_dir=Path(_env_str("CACHE_DIR", str(d.cache_dir))),
             http_timeout_s=_env_float("HTTP_TIMEOUT_S", d.http_timeout_s),
-            http_workers=_env_int("HTTP_WORKERS", d.http_workers),
+            http_workers=_env_int("HTTP_WORKERS", 6 if low else d.http_workers),
             cpu_workers=max(0, _env_int("CPU_WORKERS", d.cpu_workers)),  # 0 = inline
             cors_origins=_env_list("CORS_ORIGINS", d.cors_origins),
             breaker_cooldown_s=_env_float("BREAKER_COOLDOWN_S", d.breaker_cooldown_s),
@@ -157,6 +175,8 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 settings = Settings.from_env()
+# Held around memory-heavy work on small servers so two visitors cannot peak at the same time.
+heavy_lock = threading.RLock() if settings.low_memory else contextlib.nullcontext()
 
 
 def public_config() -> dict:

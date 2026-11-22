@@ -57,6 +57,12 @@ def normalize_request(body: dict) -> dict:
     max_frames = int(body.get("max_frames") or 40)
     if not MAX_FRAMES_RANGE[0] <= max_frames <= MAX_FRAMES_RANGE[1]:
         raise BadRequest(f"max_frames must be {MAX_FRAMES_RANGE[0]}-{MAX_FRAMES_RANGE[1]}")
+    limit_mb = config.settings.max_set_mb
+    if limit_mb:  # image + variance cube, float32, on the common grid
+        n = math.ceil(fov * 60.0 * upsample / config.PIXEL_SCALE_ARCSEC) | 1
+        if max_frames * n * n * 8 > limit_mb * 1_000_000:
+            raise BadRequest("This field is too large for the server's memory. Use a smaller field, "
+                             "fewer images, or lower sharpness in Settings.")
     collections = body.get("collections") or list(config.settings.spherex_collections)
     if isinstance(collections, str):
         collections = [c.strip() for c in collections.split(",") if c.strip()]
@@ -278,8 +284,15 @@ def build_set(job: Job, p: dict, set_id: str) -> dict:
 
     used_epochs = sorted({frames[i]["epoch"] for i in kept})
     remap = {old: new for new, old in enumerate(used_epochs)}
-    cube = np.stack([results[i]["image"] for i in kept]).astype(np.float32)
-    vcube = np.stack([results[i]["variance"] for i in kept]).astype(np.float32)
+    # Move each frame into the cube and free it at once, so the set is never held in memory twice.
+    cube = np.empty((len(kept), n, n), np.float32)
+    vcube = np.empty((len(kept), n, n), np.float32)
+    for k, i in enumerate(kept):
+        cube[k] = results[i].pop("image")
+        vcube[k] = results[i].pop("variance")
+    for r in results.values():
+        r.pop("image", None)
+        r.pop("variance", None)
     epoch_of = [remap[frames[i]["epoch"]] for i in kept]
     det_of = [frames[i]["detector"] for i in kept]
     stack, svar, count = stack_epochs(cube, vcube, epoch_of, det_of, len(used_epochs))

@@ -75,6 +75,13 @@ def test_normalize_and_same_id():
             sets.normalize_request(bad)
 
 
+def test_memory_limit_rejects_only_oversized_fields(monkeypatch):
+    monkeypatch.setattr(config.settings, "max_set_mb", 64)
+    assert sets.normalize_request({"ra": RA, "dec": DEC, "fov_arcmin": 20, "upsample": 2, "max_frames": 40})
+    with pytest.raises(BadRequest, match="too large"):
+        sets.normalize_request({"ra": RA, "dec": DEC, "fov_arcmin": 20, "upsample": 4, "max_frames": 200})
+
+
 def test_build_set_end_to_end(fake_irsa, cache):
     started = sets.start_set({"ra": RA, "dec": DEC, "fov_arcmin": 3, "max_frames": 24})
     sid = started["set_id"]

@@ -7,8 +7,6 @@ one fixed weight per detector (the same for all groups). A group with an
 extra detector or more frames of one detector therefore does not change the
 colour mix, which would otherwise fake brightness changes.
 """
-
-
 from __future__ import annotations
 
 import threading
@@ -328,27 +326,54 @@ def get_view(set_id: str, band="all", group_by: str = "epoch", background: str =
         if key in _views:
             _views.move_to_end(key)
             return _views[key]
-    # Background removal is the slow part and the same for every band: do it once per set.
-    ckey = (set_id, background, mtime, config.CODE_VERSION)
-    with _lock:
-        cached = _cubes.get(ckey)
-        if cached is not None:
-            _cubes.move_to_end(ckey)
-    if cached is None:
-        arrays, manifest = sets.load_stack(set_id)
-        cached = (arrays, manifest, subtract_background(arrays["frames"], background))
+    with config.heavy_lock:
+        with _lock:  # another request may have finished this view while we waited
+            if key in _views:
+                _views.move_to_end(key)
+                return _views[key]
+        # Background removal is the slow part and the same for every band: do it once per set.
+        ckey = (set_id, background, mtime, config.CODE_VERSION)
         with _lock:
-            _cubes[ckey] = cached
-            while len(_cubes) > _MAX_CUBES:
-                _cubes.popitem(last=False)
-    arrays, manifest, cube = cached
-    view = build_view(arrays, manifest, band, group_by, background=background, cube=cube)
-    view.background = background
-    with _lock:
-        _views[key] = view
-        while len(_views) > _MAX_VIEWS:
-            _views.popitem(last=False)
-    return view
+            cached = _cubes.get(ckey)
+            if cached is not None:
+                _cubes.move_to_end(ckey)
+        if cached is None:
+            arrays, manifest = sets.load_stack(set_id)
+            cached = (arrays, manifest, subtract_background(arrays["frames"], background))
+            with _lock:
+                _cubes[ckey] = cached
+                _trim_memory()
+        arrays, manifest, cube = cached
+        view = build_view(arrays, manifest, band, group_by, background=background, cube=cube)
+        view.background = background
+        with _lock:
+            _views[key] = view
+            _trim_memory()
+        return view
+
+
+def _cube_bytes(entry: tuple) -> int:
+    arrays, _, cube = entry
+    return sum(a.nbytes for a in arrays.values()) + cube.nbytes
+
+
+def _view_bytes(view: View) -> int:
+    return sum(a.nbytes for a in view.images) + sum(a.nbytes for a in view.variances)
+
+
+def _trim_memory() -> None:
+    """Drop the oldest entries (caller holds _lock). The newest of each kind always stays."""
+    while len(_cubes) > _MAX_CUBES:
+        _cubes.popitem(last=False)
+    while len(_views) > _MAX_VIEWS:
+        _views.popitem(last=False)
+    budget = config.settings.view_cache_mb * 1_000_000
+    if not budget:
+        return
+    while len(_cubes) > 1 and sum(map(_cube_bytes, _cubes.values())) + sum(map(_view_bytes, _views.values())) > budget:
+        _cubes.popitem(last=False)
+    while len(_views) > 1 and sum(map(_cube_bytes, _cubes.values())) + sum(map(_view_bytes, _views.values())) > budget:
+        _views.popitem(last=False)
 
 
 def grid_wcs(manifest: dict) -> WCS:

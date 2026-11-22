@@ -19,7 +19,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     STATIC_DIR=/app/static \
     CACHE_DIR=/tmp/cosmic-cache \
-    REDIS_URL=none
+    REDIS_URL=none \
+    MEMORY_LIMIT_MB=512 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=65536 \
+    MALLOC_TRIM_THRESHOLD_=65536 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1
 WORKDIR /app/backend
 
 COPY backend/requirements.txt ./

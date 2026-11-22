@@ -322,14 +322,16 @@ def spectrum_csv(ra: float = Query(..., ge=0, lt=360), dec: float = Query(..., g
 def inject(body: dict = Body(..., examples=[{"set_id": "s75acf0d653c1934", "distance_au": 500, "peak_snr": 10}])):
     """Injection-recovery test: add a SIMULATED Planet-X-like mover, run the detector, compare with truth."""
     from . import planetx
-    return SafeJSONResponse(planetx.run(body))
+    with config.heavy_lock:
+        return SafeJSONResponse(planetx.run(body))
 
 
 @app.post("/api/inject/sweep")
 def inject_sweep(body: dict = Body(...)):
     """Recovery table over peak_snr 3,5,8,12 and distance 300,500,800 AU (SIMULATED)."""
     from . import planetx
-    return SafeJSONResponse(planetx.sweep(body))
+    with config.heavy_lock:
+        return SafeJSONResponse(planetx.sweep(body))
 
 
 # ---------------------------------------------------------------- built frontend (deployment)
